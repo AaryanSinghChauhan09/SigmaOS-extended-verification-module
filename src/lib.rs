@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-extended-verification-module — LSM/integrity inspection.
 //!
 //! Reads /sys/kernel/security/{ima,evm,apparmor,tomoyo,...}
