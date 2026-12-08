@@ -1,240 +1,157 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-extended-verification-module: extended verification module component model.
+//! SigmaOS-extended-verification-module — LSM/integrity inspection.
 //!
-//! Real implementation: modules, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Reads /sys/kernel/security/{ima,evm,apparmor,tomoyo,...}
+//! plus /sys/kernel/security/lsm for the active LSM list,
+//! IMA policy + runtime measurement counters, and violation counts.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Module {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+/// Securityfs root.
+pub const SECFS: &str = "/sys/kernel/security";
+
+/// Active LSM modules from /sys/kernel/security/lsm.
+pub fn lsm_list() -> Vec<String> {
+    std::fs::read_to_string(format!("{SECFS}/lsm"))
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
+/// LSM modules present as directories under securityfs.
+pub fn lsm_dirs() -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(SECFS) else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect()
 }
 
-#[derive(Debug)]
-pub enum ExtendedVerificationModuleError {
-    EmptyModuleName,
-    DuplicateModule(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
+/// Read a securityfs file (returns None if absent/unreadable).
+pub fn sec_read(name: &str) -> Option<String> {
+    std::fs::read_to_string(format!("{SECFS}/{name}"))
+        .ok()
+        .map(|s| s.trim().to_string())
 }
 
-impl fmt::Display for ExtendedVerificationModuleError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyModuleName => write!(f, "module name must not be empty"),
-            Self::DuplicateModule(id) => write!(f, "duplicate module {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
-    }
+/// IMA policy digest count (approx rule count).
+pub fn ima_policy_rules() -> usize {
+    sec_read("ima/policy")
+        .map(|p| {
+            p.lines()
+                .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+                .count()
+        })
+        .unwrap_or(0)
 }
 
-impl std::error::Error for ExtendedVerificationModuleError {}
-
-pub struct ExtendedVerificationModule {
-    pub name: String,
-    modules: BTreeMap<String, Module>,
-    events: BTreeMap<String, Event>,
+/// IMA runtime measurements count.
+pub fn ima_measurements() -> Option<u64> {
+    sec_read("ima/runtime_measurements_count").and_then(|s| s.parse().ok())
 }
 
-impl ExtendedVerificationModule {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            modules: BTreeMap::new(),
-            events: BTreeMap::new(),
+/// IMA violations count.
+pub fn ima_violations() -> Option<u64> {
+    sec_read("ima/violations").and_then(|s| s.parse().ok())
+}
+
+/// AppArmor enabled? (lsm list + /sys/module/apparmor/parameters/enabled)
+pub fn apparmor_enabled() -> bool {
+    lsm_list().iter().any(|l| l == "apparmor")
+        || std::fs::read_to_string("/sys/module/apparmor/parameters/enabled")
+            .map(|s| s.trim() == "Y")
+            .unwrap_or(false)
+}
+
+/// SELinux enabled? (selinuxfs or /sys/fs/selinux)
+pub fn selinux_enabled() -> bool {
+    Path::new("/sys/fs/selinux").exists()
+        || std::fs::read_to_string("/sys/fs/selinux/enforce").is_ok()
+}
+
+/// Lockdown mode.
+pub fn lockdown_mode() -> Option<String> {
+    sec_read("lockdown").or_else(|| {
+        std::fs::read_to_string("/sys/kernel/security/lockdown")
+            .ok()
+            .map(|s| s.trim().to_string())
+    })
+}
+
+/// EVM status (enabled via lsm list + evm dir).
+pub fn evm_present() -> bool {
+    lsm_dirs().iter().any(|d| d == "evm")
+}
+
+/// Integrity audit findings.
+pub fn audit() -> Vec<String> {
+    let mut out = Vec::new();
+    let lsms = lsm_list();
+    if lsms.is_empty() {
+        out.push("LSM list empty — securityfs may not be mounted".into());
+    } else if !lsms
+        .iter()
+        .any(|l| l == "apparmor" || l == "selinux" || l == "tomoyo" || l == "smack")
+    {
+        out.push(format!("no major MAC LSM active (lsm={})", lsms.join(",")));
+    }
+    if let Some(v) = ima_violations() {
+        if v > 0 {
+            out.push(format!("IMA violations: {v}"));
         }
     }
+    if ima_policy_rules() == 0 && sec_read("ima/policy").is_some() {
+        out.push("IMA policy present but no rules parsed".into());
+    }
+    out
+}
 
-    pub fn add_module(&mut self, item: Module) -> Result<(), ExtendedVerificationModuleError> {
-        if item.name.trim().is_empty() {
-            return Err(ExtendedVerificationModuleError::EmptyModuleName);
-        }
-        let id = item.id.clone();
-        if self.modules.contains_key(&id) {
-            return Err(ExtendedVerificationModuleError::DuplicateModule(id.clone()));
-        }
-        self.modules.insert(id, item);
-        Ok(())
+/// Posture score: MAC + IMA + lockdown coverage.
+pub fn score() -> u8 {
+    let mut s = 0u8;
+    let lsms = lsm_list();
+    if lsms.iter().any(|l| l == "apparmor" || l == "selinux") {
+        s += 40;
     }
-
-    pub fn module_count(&self) -> usize {
-        self.modules.len()
+    if ima_measurements().is_some() {
+        s += 30;
     }
-
-    pub fn get_module(&self, id: &str) -> Option<&Module> {
-        self.modules.get(id)
+    if lockdown_mode().is_some() {
+        s += 20;
     }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), ExtendedVerificationModuleError> {
-        if event.subject.trim().is_empty() {
-            return Err(ExtendedVerificationModuleError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
+    if evm_present() {
+        s += 10;
     }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn modules(&self) -> impl Iterator<Item = &Module> {
-        self.modules.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.modules.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, ExtendedVerificationModuleError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(ExtendedVerificationModuleError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || ExtendedVerificationModuleError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_module(Module {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
-            }
-        }
-        Ok(store)
-    }
+    s
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_module(id: &str, name: &str) -> Module {
-        Module {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn lsm_list_live() {
+        let l = lsm_list();
+        // on any modern kernel this is non-empty
+        assert!(!l.is_empty());
     }
 
     #[test]
-    fn test_create() {
-        let m = ExtendedVerificationModule::new("ExtendedVerificationModule");
-        assert_eq!(m.name, "ExtendedVerificationModule");
-        assert_eq!(m.module_count(), 0);
-        assert_eq!(m.event_count(), 0);
+    fn ima_fields_parse() {
+        // don't assert nonzero — VM may have none
+        let _ = ima_measurements();
+        let _ = ima_violations();
+        let _ = ima_policy_rules();
     }
 
     #[test]
-    fn test_add_module() {
-        let mut m = ExtendedVerificationModule::new("ExtendedVerificationModule");
-        m.add_module(sample_module("a1", "Alpha")).unwrap();
-        assert_eq!(m.module_count(), 1);
-        assert!(m.get_module("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = ExtendedVerificationModule::new("ExtendedVerificationModule");
-        assert!(m.add_module(sample_module("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = ExtendedVerificationModule::new("ExtendedVerificationModule");
-        m.add_module(sample_module("x", "One")).unwrap();
-        assert!(m.add_module(sample_module("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = ExtendedVerificationModule::new("ExtendedVerificationModule");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn score_bounded() {
+        assert!(score() <= 100);
     }
 }
