@@ -17,3 +17,7 @@ cargo fmt --check
 - Single `main` branch; feature branches only for work needing tests.
 - Tests follow AAA pattern.
 - Component manifest: `COMPONENT.toml`. Interconnect: `tools-sigmaos.sh`.
+
+## Repository Skill
+
+- Read `.agents/skills/sigmaos-extended-verification-module-maintenance/SKILL.md` before changing code, tests, manifests, or documentation.
