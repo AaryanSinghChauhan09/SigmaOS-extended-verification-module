@@ -1,6 +1,6 @@
 ---
 name: sigmaos-extended-verification-module-maintenance
-description: Maintain SigmaOS-extended-verification-module (system): Extended Verification Module
+description: "Maintain SigmaOS-extended-verification-module (system): Extended Verification Module"
 ---
 
 # SigmaOS-extended-verification-module Maintenance & Parity Skill
