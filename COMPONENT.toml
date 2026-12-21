@@ -7,7 +7,7 @@ description = "Extended Verification Module"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-extended-verification-module"]
 depends_on = []
 
 [maturity]
