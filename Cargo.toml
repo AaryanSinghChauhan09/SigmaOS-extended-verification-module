@@ -3,7 +3,7 @@ name = "SigmaOS-extended-verification-module"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS extended-verification-module component - security"
+description = "LSM/integrity inspection."
 
 [lib]
 name = "extended_verification_module"
