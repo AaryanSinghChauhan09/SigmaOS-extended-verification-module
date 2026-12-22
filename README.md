@@ -1,6 +1,6 @@
 # SigmaOS-extended-verification-module
 
-- **Description:** Extended Verification Module
+- **Description:** LSM/integrity inspection.
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~242 non-empty LOC
 - **Tests:** `tests/` present

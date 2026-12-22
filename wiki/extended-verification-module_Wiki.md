@@ -1,6 +1,6 @@
 # SigmaOS-extended-verification-module Component Wiki
 
-Extended Verification Module
+LSM/integrity inspection.
 
 ## Component contract
 

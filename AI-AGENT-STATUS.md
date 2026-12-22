@@ -7,7 +7,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 ## Current working status
 
 - **Component:** SigmaOS-extended-verification-module
-- **Description:** Extended Verification Module
+- **Description:** LSM/integrity inspection.
 - **Implementation:** Rust — 3 source file(s), ~252 LOC + 1 shell script(s), ~77 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 3

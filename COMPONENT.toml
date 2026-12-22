@@ -3,7 +3,7 @@ name = "SigmaOS-extended-verification-module"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "Extended Verification Module"
+description = "LSM/integrity inspection."
 upstream = []
 
 [contract]
