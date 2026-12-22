@@ -4,7 +4,7 @@ Extended Verification Module
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-extended-verification-module`
 - **Maturity:** Implemented
 - **Language:** rust
 
